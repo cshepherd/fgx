@@ -1046,6 +1046,14 @@
    "name": "viewer",
    "main": "src/userland/ws/viewer.c",
    "tu_list": "src/userland/ws/viewer.list"
+  },
+  {
+   "name": "tyrian",
+   "main": "vendor/opentyrian/src/opentyr.c",
+   "tu_list": "src/userland/tyrian/tu.list",
+   "flags": "--explicit-signed-char -DNDEBUG -DTARGET_UNIX -DTYR_TIMING -DTYRIAN_DIR=\\\"/root/tyrian21\\\" -include fgx_port.h -I vendor/opentyrian/fgx/port -I vendor/opentyrian/fgx/port/include -I vendor/opentyrian/src",
+   "split_tus": ["tyrian2", "mainint", "game_menu", "backgrnd"], "pack": true,
+   "commons": true
   }
  ],
  "staging": [
