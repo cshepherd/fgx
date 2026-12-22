@@ -2,7 +2,8 @@
 # The entry TU, src/opentyr.c, is the manifest's main.  Not built: video.c,
 # video_scale.c, video_scale_hqNx.c (fgx/port/fgx_video.c), trace.c
 # (fgx/port/fgx_trace.c), opl.c (music is the DOC's), destruct.c (minigame),
-# joystick.c (fgx/port/fgx_joystick.c: FGX has no SDL joysticks).
+# joystick.c (fgx/port/fgx_joystick.c: the SNES MAX card), lds_play.c and
+# loudness.c (fgx/port/fgx_loudness.c: no sound yet).
 vendor/opentyrian/src/animlib.c
 vendor/opentyrian/src/arg_parse.c
 vendor/opentyrian/src/backgrnd.c
@@ -19,9 +20,8 @@ vendor/opentyrian/src/helptext.c
 vendor/opentyrian/fgx/port/fgx_joystick.c
 vendor/opentyrian/src/jukebox.c
 vendor/opentyrian/src/keyboard.c
-vendor/opentyrian/src/lds_play.c
 vendor/opentyrian/src/logging.c
-vendor/opentyrian/src/loudness.c
+vendor/opentyrian/fgx/port/fgx_loudness.c
 vendor/opentyrian/src/lvllib.c
 vendor/opentyrian/src/lvlmast.c
 vendor/opentyrian/src/mainint.c
