@@ -3,8 +3,8 @@
 # video_scale.c, video_scale_hqNx.c (fgx/port/fgx_video.c), trace.c
 # (fgx/port/fgx_trace.c), opl.c (music is the DOC's), destruct.c (minigame),
 # joystick.c (fgx/port/fgx_joystick.c: the SNES MAX card), lds_play.c and
-# loudness.c (fgx/port/fgx_loudness.c: no sound yet), jukebox.c and starlib.c
-# (its stars).
+# loudness.c (fgx/port/fgx_loudness.c: the Ensoniq), starlib.c (the jukebox's
+# stars).
 vendor/opentyrian/src/animlib.c
 vendor/opentyrian/src/arg_parse.c
 vendor/opentyrian/src/backgrnd.c
@@ -19,6 +19,7 @@ vendor/opentyrian/src/fonthand.c
 vendor/opentyrian/src/game_menu.c
 vendor/opentyrian/src/helptext.c
 vendor/opentyrian/fgx/port/fgx_joystick.c
+vendor/opentyrian/src/jukebox.c
 vendor/opentyrian/src/keyboard.c
 vendor/opentyrian/src/logging.c
 vendor/opentyrian/fgx/port/fgx_loudness.c
