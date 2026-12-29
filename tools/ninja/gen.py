@@ -1231,6 +1231,16 @@ rule ufsfewino
   command = python3 tools/fgxfs.py mkfs $out --size 400 --bytes-per-inode 8192
   description = ufs volume with 45 inodes (inode-exhaustion arm)
 
+# WHAT tools/reimage.py WOULD SERVE, of a volume with a few files and no kernel,
+# for the guest's own httpd(8) to give to its own reimage -b (test mmcbeside).
+rule besideimg
+  command = d=build/beside; f="python3 tools/fgxfs.py"; mkdir -p $$d && echo "the new system" > $$d/build $
+      && echo "new hosts" > $$d/hosts && $$f mkfs $$d/v.fs --size 1200 --bytes-per-inode 16384 > /dev/null $
+      && for n in etc root home; do $$f mkdir $$d/v.fs /$$n || exit 1; done $
+      && $$f put $$d/v.fs $$d/build /etc/build && $$f put $$d/v.fs $$d/hosts /etc/hosts $
+      && python3 tools/reimage.py --pack $$d/v.fs > $out
+  description = an image for reimage -b, small
+
 # A BROKEN filesystem ON ITS OWN SPINDLE, for `fsck -n'.  It has to be a whole
 # volume rather than a file on the root: 2.11BSD's reply() returns 0 under
 # nflag (usr/sbin/fsck/utilities.c:49), so `fsck -n' on a REGULAR FILE answers
@@ -1929,6 +1939,8 @@ def emit(tools, out_path):
         "build disk/ufsscratch.fs: ufsscratch | tools/fgxfs.py")
     lines.append(
         "build disk/ufsfewino.fs: ufsfewino | tools/fgxfs.py")
+    lines.append(
+        "build build/beside.img: besideimg | tools/fgxfs.py tools/reimage.py")
     lines.append(
         "build disk/ufsbadspin.fs: ufsbadspin | tools/ufscorrupt.py "
         "tools/fgxfs.py")
@@ -2837,7 +2849,7 @@ def emit(tools, out_path):
     # built is a test that goes red on a fresh clone and nowhere else.
     lines.append("build disk: phony disk/fgxdev.fs "
                  "disk/ufsscratch.fs disk/ufsbadspin.fs disk/fgxroot.fs disk/fgxshows.fs "
-                 "disk/ufsfewino.fs disk/pdscratch.po")
+                 "disk/ufsfewino.fs build/beside.img disk/pdscratch.po")
     # `release' IS THE UFS IMAGE NOW.  It named disk/fgx-release.po, which was
     # the ProDOS variant -- a second image built from the same tree, differing
     # only in whether /etc/rc kept netstart.  Nothing booted it and nothing

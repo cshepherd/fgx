@@ -10,6 +10,8 @@
  *     reimage -r              /etc/rc: carry the request out
  *     reimage -u host port    put in place the files that changed
  *     reimage -d disk host port   write the image on a disk that is not in use
+ *     reimage -b host port    the same on another partition of the SD card,
+ *                             and start the machine from that
  *
  * tools/reimage.py is the server, and describes what it sends: the blocks of
  * the image that hold something, in runs.
@@ -27,12 +29,19 @@
  *
  * -d has none of that either: the disk must not be mounted.
  *
+ * -b is -d and what else a new system beside the running one takes: the
+ * partition, a look at the file system, this machine's settings, the mark in
+ * the partition table that the boot program goes by, and the restart.  The mark
+ * is last.  Whatever stops it before that, the machine starts as it did.
+ *
  * -u has none of that: it is an ordinary program on an ordinary file system.
  * It sends /etc/manifest and does what comes back, a line at a time; the lines
  * are described in tools/reimage.py.  Each file is written beside the one it
  * replaces, and the renames start when the last of them is there.
  */
+#include <sys/param.h>
 #include <sys/types.h>
+#include <sys/dir.h>
 #include <sys/socket.h>
 #include <sys/time.h>
 #include <sys/mount.h>
@@ -55,10 +64,21 @@
 #define ROOT    "/dev/sd0"      /* DISK, as the mount table names it */
 #define BLK     1024            /* the image is counted in these */
 #define RUN     16              /* most blocks in a run */
+#define SUPER   1L              /* the superblock's */
 #define MAGIC   "FGXIMG1\n"
 #define STALL   60              /* seconds of silence before a new connection */
 
-int mkdir(), utimes();
+#define CARD    "/dev/mmc0"     /* the SD card; its partitions are a to d of it */
+#define HERE    "/tmp/reimage.d"        /* where -b looks into a partition */
+#define TABLE   446             /* fdisk(8): in the first sector, 16 bytes each */
+#define FGX     0x9F
+#define ALIGN   8192L           /* sectors, 4 MB */
+#define ROOM    131072L         /* and 64 MB, all that the boot program reads */
+#define ENTRY(n)        (&sec[TABLE + 16 * (n)])
+#define START(e)        (*(long *)&(e)[8])
+#define SIZE(e)         (*(long *)&(e)[12])
+
+int mkdir(), utimes(), system();
 static void fail();
 
 static char *buf, *chk;
@@ -67,6 +87,11 @@ static char host[128], port[8];
 static struct sockaddr_in sa;
 static int disk, sock, mani = -1;
 static char *target = DISK;
+static int beside;              /* -b */
+static int inside;              /* -b has target mounted */
+static char whose[64];          /* the system that look() saw */
+static unsigned char sec[BLK];  /* the SD card's first block */
+static char part[] = "/dev/mmc0?";
 static char in[2048];           /* read from sock and not used yet */
 static int inpos, inlen;
 static long pos;                /* bytes of the body used so far */
@@ -201,9 +226,9 @@ bad:
     return (-1);
 }
 
-/* Is this something to put on the disk?  Its last sector must be there. */
+/* Is this an image? */
 static int
-sane(h)
+image(h)
     struct head *h;
 {
     memset((char *)h, 0, sizeof *h);
@@ -213,6 +238,16 @@ sane(h)
         fprintf(stderr, "reimage: that is not tools/reimage.py's answer\n");
         return (0);
     }
+    return (1);
+}
+
+/* Is this something to put on the disk?  Its last sector must be there. */
+static int
+sane(h)
+    struct head *h;
+{
+    if (!image(h))
+        return (0);
     if (lseek(disk, h->size * BLK - 512, 0) < 0 || read(disk, chk, 512) != 512) {
         fprintf(stderr, "reimage: %ld KB will not fit on %s\n", h->size, target);
         return (0);
@@ -273,22 +308,28 @@ put(at, n)
     return (-1);
 }
 
-static void
+/* The image onto target.  Returns -1 if nothing was written, and 0 when all of
+ * it was, which with DISK it does not live to do.
+ *
+ * On another disk the superblock goes last.  Half an image is no file system
+ * then, for /etc/rc, which tries every partition for the shows', or for -b. */
+static int
 carryout()
 {
+    static char super[BLK];
     struct head h;
     struct run r;
     long done, said;
 
     if (fetch() < 0)
-        return;
+        return (-1);
     if (!sane(&h)) {
         close(sock);
-        return;
+        return (-1);
     }
     pos = sizeof h;
-    printf("reimage: writing %ld KB to %s; do not turn the power off\n",
-        h.send, target);
+    printf("reimage: writing %ld KB to %s%s\n", h.send, target,
+        target == DISK ? "; do not turn the power off" : "");
     fflush(stdout);
     signal(SIGINT, SIG_IGN);
     signal(SIGQUIT, SIG_IGN);
@@ -313,16 +354,24 @@ carryout()
             goto stop;
         }
         get(buf, (int)r.count * BLK);
+        if (target != DISK && r.first <= SUPER && r.first + r.count > SUPER) {
+            memcpy(super, &buf[(int)(SUPER - r.first) * BLK], BLK);
+            memset(&buf[(int)(SUPER - r.first) * BLK], 0, BLK);
+        }
         if (put(r.first * BLK, (unsigned)r.count * BLK) < 0) {
             printf("\nreimage: the disk will not take it; stopped\n");
             goto stop;
         }
     }
     if (target != DISK) {
+        close(sock);
+        memcpy(buf, super, BLK);
+        if (put(SUPER * BLK, BLK) < 0)
+            fail(target);
         if (close(disk) < 0)
             fail(target);
-        printf("\nreimage: done\n");
-        exit(0);
+        printf("\n");
+        return (0);
     }
     printf("\nreimage: done, starting the new system\n");
     fflush(stdout);
@@ -382,6 +431,8 @@ fail(what)
     char *what;
 {
     fprintf(stderr, "\nreimage: %s: %s\n", what, strerror(errno));
+    if (inside)
+        umount(target);
     exit(1);
 }
 
@@ -397,6 +448,321 @@ long need;
             need, fs.f_mntonname, fs.f_bavail);
         exit(1);
     }
+}
+
+/* -b.  What this machine takes along: what somebody changed in /etc, or put
+ * there, and the files in /root and the homes whose names begin with a dot, ssh's
+ * keys and a program's settings.  /etc/manifest says what they were.  The rest is
+ * where it was, on the partition that the machine started from until now. */
+static struct file {
+    struct file *next;
+    unsigned long crc;
+    char name[1];
+} *known;
+
+static char *stay[] = {         /* the system's own, about one disk or one run */
+    MANIFEST, REQUEST, "/etc/utmp", "/etc/wtmp", NULL
+};
+
+static void
+learn()
+{
+    static char line[400];
+    FILE *f;
+    struct file *k;
+    char *p, *w;
+    int i;
+
+    if ((f = fopen(MANIFEST, "r")) == NULL)
+        return;                 /* then everything there is somebody's */
+    while (fgets(line, sizeof line, f) != NULL) {
+        if (line[0] != 'f' || (p = strchr(line, '/')) == NULL ||
+            (strncmp(p, "/etc/", 5) != 0 && strncmp(p, "/root/", 6) != 0 &&
+            strncmp(p, "/home/", 6) != 0))
+            continue;
+        p[strlen(p) - 1] = '\0';
+        for (w = line, i = 0; i < 4; i++)       /* f mode uid gid crc size path */
+            w = strchr(w, ' ') + 1;
+        if ((k = (struct file *)malloc(sizeof *k + strlen(p))) == NULL)
+            fail("memory");
+        strcpy(k->name, p);
+        k->crc = strtoul(w, (char **)0, 16);
+        k->next = known;
+        known = k;
+    }
+    fclose(f);
+}
+
+static void
+take(from, to, st)
+    char *from, *to;
+    struct stat *st;
+{
+    struct timeval tv[2];
+    int f, g, n;
+
+    if ((f = open(from, O_RDONLY)) < 0)
+        fail(from);
+    if ((g = open(to, O_WRONLY | O_CREAT | O_TRUNC, 0600)) < 0)
+        fail(to);
+    while ((n = read(f, buf, RUN * BLK)) > 0)
+        if (write(g, buf, n) != n)
+            break;
+    close(f);
+    if (close(g) < 0 || n != 0)
+        fail(to);
+    chown(to, st->st_uid, st->st_gid);
+    chmod(to, st->st_mode & 07777);
+    tv[0].tv_sec = tv[1].tv_sec = st->st_mtime;
+    tv[0].tv_usec = tv[1].tv_usec = 0;
+    utimes(to, tv);
+}
+
+/* dots: 2, take what has a dot; 1, that in each directory here; 0, everything. */
+static void
+settings(from, dots)
+    char *from;
+    int dots;
+{
+    DIR *d;
+    struct direct *e;
+    struct stat st;
+    struct file *k;
+    char *p, *to;
+    unsigned long mine, theirs;
+    int i, there;
+
+    if ((d = opendir(from)) == NULL)
+        return;
+    if ((p = malloc(2 * MAXPATHLEN)) == NULL)
+        fail("memory");
+    to = p + MAXPATHLEN;
+    while ((e = readdir(d)) != NULL) {
+        if (strcmp(e->d_name, ".") == 0 || strcmp(e->d_name, "..") == 0 ||
+            (dots == 2 && e->d_name[0] != '.') ||
+            strlen(from) + strlen(e->d_name) + sizeof HERE + 6 > MAXPATHLEN)
+            continue;
+        sprintf(p, "%s/%s", from, e->d_name);
+        sprintf(to, "%s%s", HERE, p);
+        if (lstat(p, &st) < 0)
+            continue;
+        if ((st.st_mode & S_IFMT) == S_IFDIR) {
+            if (mkdir(to, 0700) == 0) {
+                chown(to, st.st_uid, st.st_gid);
+                chmod(to, st.st_mode & 07777);
+            }
+            settings(p, dots == 1 ? 2 : 0);
+            continue;
+        }
+        if ((st.st_mode & S_IFMT) != S_IFREG || dots == 1)
+            continue;
+        for (i = 0; stay[i] != NULL && strcmp(stay[i], p) != 0; i++)
+            ;
+        if (stay[i] != NULL)
+            continue;
+        for (k = known; k != NULL && strcmp(k->name, p) != 0; k = k->next)
+            ;
+        if (crcfile(p, &mine) < 0 || (k != NULL && k->crc == mine))
+            continue;
+        there = crcfile(to, &theirs) == 0;
+        if (there && theirs == mine)
+            continue;
+        printf("    %s\n", p);
+        if (there && (k == NULL || k->crc != theirs)) {
+            sprintf(buf, "%s.new", to);
+            if (rename(to, buf) == 0)
+                printf("    %s.new, the new system's\n", p);
+        }
+        take(p, to, &st);
+    }
+    closedir(d);
+    free(p);
+}
+
+/* The SD card's table, into sec or from it. */
+static void
+table(writing)
+    int writing;
+{
+    int f;
+
+    if ((f = open(CARD, writing ? O_RDWR : O_RDONLY)) < 0)
+        fail(CARD);
+    if ((writing ? write(f, sec, BLK) : read(f, sec, BLK)) != BLK || close(f) < 0)
+        fail(CARD);
+    if (writing)
+        sync();
+    else if (sec[510] != 0x55 || sec[511] != 0xAA) {
+        fprintf(stderr, "reimage: %s has no partition table: fdisk(8)\n", CARD);
+        exit(1);
+    }
+}
+
+/* What is in partition n: 2 a system, whose build is left in whose; 1 no file
+ * system; 0 something else; -1 it is in use. */
+static int
+look(n)
+    int n;
+{
+    int what, f;
+
+    part[9] = 'a' + n;
+    if (mount(MOUNT_UFS, HERE, MNT_RDONLY, part) < 0)
+        return (errno == EINVAL ? 1 : errno == EBUSY ? -1 : 0);
+    what = access("/tmp/reimage.d/fgxunix", 0) == 0 ? 2 : 0;
+    memset(whose, 0, sizeof whose);
+    if ((f = open("/tmp/reimage.d/etc/build", O_RDONLY)) >= 0) {
+        read(f, whose, sizeof whose - 1);
+        close(f);
+    }
+    whose[strcspn(whose, "\n")] = '\0';
+    if (umount(part) < 0)
+        fail(part);
+    return (what);
+}
+
+/* -b: where the image of size KB goes.  In disk's place if one was named, else
+ * the first partition that has another system or nothing on it, else one more
+ * after the others.  The root is never it.  Sets target. */
+static void
+choose(size, kb, yes)
+    long size, kb;
+    int yes;
+{
+    static char root[MNAMELEN];
+    static unsigned char was[BLK];
+    struct statfs fs;
+    unsigned char *e;
+    long end;
+    int n, i, what;
+
+    if (statfs("/", &fs) < 0)
+        fail("/");
+    strcpy(root, fs.f_mntfromname);
+    table(0);
+    mkdir(HERE, 0700);
+    what = 0;
+    if (target != DISK) {
+        n = strncmp(target, CARD, 9) == 0 && strlen(target) == 10 ?
+            target[9] - 'a' : -1;
+        if (n < 0 || n > 3 || ENTRY(n)[4] != FGX) {
+            fprintf(stderr, "reimage: %s is no FGX partition of the SD card\n",
+                target);
+            exit(1);
+        }
+        part[9] = 'a' + n;
+        if (strcmp(part, root) == 0) {
+            fprintf(stderr, "reimage: the system runs from %s\n", root);
+            exit(1);
+        }
+        if ((what = look(n)) < 0) {
+            fprintf(stderr, "reimage: %s is in use\n", target);
+            exit(1);
+        }
+    } else {
+        for (n = 0; n < 4; n++) {
+            part[9] = 'a' + n;
+            if (ENTRY(n)[4] == FGX && strcmp(part, root) != 0 &&
+                (what = look(n)) > 0)
+                break;
+        }
+        if (n == 4)
+            for (n = 0; n < 4 && ENTRY(n)[4] != 0; n++)
+                ;
+        if (n == 4) {
+            fprintf(stderr, "reimage: %s has four partitions and none for a "
+                "system: name one with -d\n", CARD);
+            exit(1);
+        }
+    }
+    part[9] = 'a' + n;
+    target = part;
+    e = ENTRY(n);
+    printf("The system on %s goes on running while the new one, %ld KB,\n"
+        "is written on %s.  Then the machine restarts from that.\n",
+        root, kb, target);
+    if (e[4] == 0)
+        printf("%s is made for it where no partition is now.", target);
+    else
+        printf("What is on %s now will be gone: %s%s.", target,
+            what == 2 ? "the system " : what == 1 ? "no file system" : "files",
+            what == 2 ? whose : "");
+    if (!yes) {
+        printf("  Go ahead? ");
+        fflush(stdout);
+        if (fgets(buf, BLK, stdin) == NULL || (buf[0] != 'y' && buf[0] != 'Y'))
+            exit(1);
+    } else
+        printf("\n");
+    if (e[4] != 0)
+        return;
+
+    for (end = ALIGN, i = 0; i < 4; i++)
+        if (ENTRY(i)[4] != 0 && START(ENTRY(i)) + SIZE(ENTRY(i)) > end)
+            end = START(ENTRY(i)) + SIZE(ENTRY(i));
+    memcpy(was, sec, BLK);
+    memset(e, 0, 16);
+    e[1] = e[5] = 0xFE;         /* no cylinders: only the sectors count */
+    e[2] = e[3] = e[6] = e[7] = 0xFF;
+    e[4] = FGX;
+    START(e) = (end + ALIGN - 1) / ALIGN * ALIGN;
+    SIZE(e) = size * 2 > ROOM ? size * 2 : ROOM;
+    table(1);
+    if ((disk = open(target, O_RDONLY)) < 0 ||
+        lseek(disk, SIZE(e) * 512 - BLK, 0) < 0 || read(disk, chk, BLK) != BLK) {
+        memcpy(sec, was, BLK);
+        table(1);
+        fprintf(stderr, "reimage: %s has no room for another %ld MB\n", CARD,
+            (size * 2 > ROOM ? size * 2 : ROOM) / 2048);
+        exit(1);
+    }
+    close(disk);
+}
+
+/* -b: the image is on target.  Look at it, give it what this machine takes
+ * along, and make it the one to start from. */
+static void
+start()
+{
+    int n;
+
+    /* -p: it says with its exit status that something is wrong; -f: look even
+     * if the image says that it is clean */
+    sprintf(buf, "/sbin/fsck -p -f %s", target);
+    if (system(buf) != 0) {
+        fprintf(stderr, "reimage: %s is not good; the machine starts as before\n",
+            target);
+        exit(1);
+    }
+    if (mount(MOUNT_UFS, HERE, 0, target) < 0)
+        fail(target);
+    inside = 1;
+    printf("Your settings go along:\n");
+    learn();
+    settings("/etc", 0);
+    settings("/root", 2);
+    settings("/home", 1);
+    n = access("/tmp/reimage.d/fgxunix", 0);
+    inside = 0;
+    if (umount(target) < 0)
+        fail(target);
+    rmdir(HERE);
+    if (n < 0) {
+        fprintf(stderr, "reimage: that is no system, it has no /fgxunix; "
+            "the machine starts as before\n");
+        exit(1);
+    }
+    table(0);
+    for (n = 0; n < 4; n++)
+        ENTRY(n)[0] = target[9] == 'a' + n ? 0x80 : 0;
+    table(1);
+    printf("The machine starts from %s now.  The system before it is as it was:\n"
+        "fdisk -a makes that the one again, here or, if this one does not start,\n"
+        "from the SmartPort disk, with C held down while the machine starts.\n",
+        target);
+    fflush(stdout);
+    execl("/sbin/reboot", "reboot", (char *)0);
+    fail("/sbin/reboot");       /* -b's: the mark is set already */
 }
 
 #define NARG 7
@@ -576,22 +942,32 @@ main(argc, argv)
     FILE *f;
     struct head h;
     struct statfs fs;
-    int ok, writing, some;
+    int ok, writing, some, yes;
 
+    if (argc > 1 && strcmp(argv[1], "-b") == 0) {
+        beside = 1;
+        argc--;
+        argv++;
+    }
+    if ((yes = beside && argc > 1 && strcmp(argv[1], "-y") == 0) != 0) {
+        argc--;
+        argv++;
+    }
     if (argc == 5 && strcmp(argv[1], "-d") == 0) {
         target = argv[2];
         argc -= 2;
         argv += 2;
     }
-    if ((some = argc == 4 && strcmp(argv[1], "-u") == 0) != 0) {
+    if ((some = argc == 4 && !beside && strcmp(argv[1], "-u") == 0) != 0) {
         argc--;
         argv++;
     }
-    writing = argc == 2 && strcmp(argv[1], "-r") == 0;
+    writing = argc == 2 && !beside && strcmp(argv[1], "-r") == 0;
     if (!writing && (argc != 3 || atol(argv[2]) <= 0 ||
         atol(argv[2]) > 65535L || strlen(argv[1]) >= sizeof host ||
         strlen(argv[2]) >= sizeof port)) {
-        fprintf(stderr, "usage: reimage [-u | -d disk] host port\n");
+        fprintf(stderr,
+            "usage: reimage [-u | -d disk | -b [-y] [-d disk]] host port\n");
         exit(1);
     }
     if (geteuid() != 0) {
@@ -622,12 +998,18 @@ main(argc, argv)
         exit(1);
     if (some)
         update();
+    if (beside) {
+        if (fetch() < 0 || !image(&h))
+            exit(1);
+        close(sock);
+        choose(h.size, h.send, yes);
+    }
     if (target != DISK)
         writing = 1;
     else if (!writing && statfs("/", &fs) == 0 &&
         strcmp(fs.f_mntfromname, ROOT) != 0) {
-        fprintf(stderr, "reimage: the system runs from %s, not %s: use -u, "
-            "or -d %s\n", fs.f_mntfromname, ROOT, DISK);
+        fprintf(stderr, "reimage: the system runs from %s, not %s: use -b, "
+            "-u, or -d %s\n", fs.f_mntfromname, ROOT, DISK);
         exit(1);
     }
     if ((disk = open(target, writing ? O_RDWR : O_RDONLY)) < 0) {
@@ -635,8 +1017,12 @@ main(argc, argv)
         exit(1);
     }
     if (writing) {
-        carryout();             /* returns only if nothing was written */
-        exit(1);
+        if (carryout() < 0)
+            exit(1);
+        if (beside)
+            start();
+        printf("reimage: done\n");
+        exit(0);
     }
 
     if (fetch() < 0 || !sane(&h))

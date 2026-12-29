@@ -306,12 +306,17 @@ another machine:
 
     tools/reimage.py disk/fgxroot.fs
 
-and give one of the two commands it prints on FGX, as root:
+and give one of the commands it prints on FGX, as root:
 
     reimage -u 192.168.1.10 8000
+    reimage -b 192.168.1.10 8000
     reimage 192.168.1.10 8000
 
 The first replaces the files that changed, keeps the configuration files you
 edited and the shows this machine has, and restarts the machine when the kernel, a
-module or a library was among them. The second writes the whole disk, settings included, which takes
-about a quarter of an hour. See `reimage(8)`.
+module or a library was among them. The second is for a system that runs from the
+A2FPGA card's SD card: it writes the image on another partition while the system
+goes on, brings your settings along, and restarts the machine from there. The old
+system stays where it was, and `fdisk -a` goes back to it. The third writes the whole
+SmartPort disk, settings included, which takes about a quarter of an hour. See
+`reimage(8)`.

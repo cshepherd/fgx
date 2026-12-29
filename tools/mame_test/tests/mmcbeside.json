@@ -1,0 +1,54 @@
+{
+ "name": "mmcbeside",
+ "description": "REIMAGE -B WRITES A SYSTEM BESIDE THE ONE THAT RUNS.  The machine starts from an SD card with room behind its one partition, and gets a small image from its own httpd(8).  Nobody at the port, and `n' to its question, change nothing.  Then it makes /dev/mmc0b, writes and checks it, and takes along /etc/hosts, which was edited and is another one in the image too (hosts.new), and a key in /root/.ssh.  The image has no kernel, so the machine is not made to start from it: /dev/mmc0a stays active, and nothing restarts.  The root, a partition that is not there and one that is mounted are refused.",
+ "command": "sh /etc/beside.sh",
+ "timeout_s": 240,
+ "console_cols": 80,
+ "mame_slots": [
+  "-sl3",
+  "a2fpga"
+ ],
+ "sd_card": true,
+ "sd_card_mb": 160,
+ "stage_files": [
+  {
+   "host": "tools/mame_test/fixtures/beside.sh",
+   "prodos_dir": "/FGX/etc",
+   "name": "beside.sh"
+  },
+  {
+   "host": "build/beside.img",
+   "prodos_dir": "/FGX/var/www",
+   "name": "index.html",
+   "replace": true
+  }
+ ],
+ "expect": {
+  "screen_contains": [
+   "cannot connect to 127.0.0.1 port 9",
+   "BS nobody RC=1",
+   "/dev/mmc0b is made for it where no partition is now.",
+   "BS no RC=1",
+   "/etc/hosts.new, the new system's",
+   "/root/.ssh/authorized_keys",
+   "that is no system, it has no /fgxunix",
+   "BS kernel RC=1",
+   "the system runs from /dev/mmc0a",
+   "BS root RC=1",
+   "/dev/mmc0d is no FGX partition",
+   "BS none RC=1",
+   "/dev/mmc0b is in use",
+   "BS used RC=1",
+   "the new system",
+   "new hosts",
+   "my key",
+   "10.1.2.3 mine",
+   "31 MB  type 9F  active",
+   "BSDONE"
+  ],
+  "screen_lacks": [
+   "PANIC",
+   "BRK"
+  ]
+ }
+}

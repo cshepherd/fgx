@@ -5,6 +5,7 @@ NAME
 
 SYNOPSIS
      /sbin/reimage -u host port
+     /sbin/reimage -b [-y] [-d disk] host port
      /sbin/reimage host port
      /sbin/reimage -d disk host port
 
@@ -16,7 +17,7 @@ DESCRIPTION
 
           tools/reimage.py disk/fgxroot.fs
 
-     which prints the two commands to choose from here, as root.
+     which prints the commands to choose from here, as root.
 
      With -u it replaces the files that are not the same, and only
      those.  It sends /etc/manifest, the list of what the system
@@ -39,10 +40,36 @@ DESCRIPTION
      or /usr/fgx/lib/shows is a symbolic link to where they are, they
      stay, and what is new of them comes too.
 
-     Without -u it writes the whole image over /dev/rsd0, less the
-     blocks that hold nothing.  A system that runs from another
-     disk, the SD card, refuses: -d /dev/rsd0 writes that one from
-     there, and -u the card.  It asks the server first, and
+     With -b it puts the whole image beside the running system, on
+     another partition of the SD card, mmc(4), and starts the
+     machine from that.  The system goes on running while the image
+     is written, and nothing of its own is touched, so it is there
+     to go back to.  The partition is the first that has another
+     system on it or nothing, or else a new one after the others,
+     of 64 MB; -d names one.  Reimage says which, and what is there
+     now, and asks; -y answers for you.
+
+     When the image is there, fsck(8) looks at it, and it gets
+     what somebody has changed or added in /etc here, and the files
+     in /root and in the home directories whose names begin with a
+     dot: passwords, the host name, the keys of ssh and sshd,
+     programs' settings.  Where the new system has a new one too,
+     that is left as name.new.  Other files stay on the partition
+     where they are, and mount(8) shows them there.  Then the new
+     partition is made the active one and the machine restarts.
+     Whatever goes wrong before that, the machine starts as it did.
+
+     To go back, make the other partition active again and restart:
+
+          fdisk -a 1 /dev/mmc0
+
+     If the new system does not start, hold down C while the machine
+     starts, and say it on the system of the SmartPort disk.
+
+     Without any of them it writes the whole image over /dev/rsd0,
+     less the blocks that hold nothing.  A system that runs from
+     another disk, the SD card, refuses: -d /dev/rsd0 writes that one
+     from there, and -b or -u the card.  It asks the server first, and
      changes nothing when it does not answer, when what it sends is
      not an image or when the image is larger than the disk.  Then
      it restarts the system.  /etc/rc starts it again as soon as
@@ -58,7 +85,7 @@ DESCRIPTION
 
           reimage -d /dev/mmc0a host port
 
-     Without -u EVERYTHING ON THE DISK IS REPLACED: files,
+     Without -u or -b EVERYTHING ON THE DISK IS REPLACED: files,
      passwords, the host name and the keys of sshd(8) are the new
      image's.
 
@@ -67,7 +94,7 @@ FILES
      /etc/reimage           the request, between the two halves
 
 SEE ALSO
-     dd(1), mmc(4), reboot(8)
+     dd(1), mmc(4), fdisk(8), reboot(8)
 
 BUGS
      If the power fails or the server goes away for good while it is
@@ -79,7 +106,7 @@ BUGS
 
      The image's only check on the way is TCP's.
 
-     What -d reads back from the SD card comes from memory.  The card
+     What -d and -b read back from the SD card comes from memory.  The card
      refuses a block that arrives damaged, and mmc(4) logs that: look
      at dmesg(8), and run fsck(8) on the new disk.
 
@@ -87,4 +114,4 @@ BUGS
 
 
 
-Printed 12/13/26                                                8
+Printed 12/28/26                                                8

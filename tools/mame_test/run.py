@@ -557,7 +557,7 @@ KNOWN_MANIFEST_KEYS = {
     "mame_slots", "mame_wire", "extra_hards", "cycle_markers", "disk_image",
     "exit_marker",
     "boot_s", "primary_input", "console_cols",
-    "fresh_nvram", "serial", "bram", "sd_card",
+    "fresh_nvram", "serial", "bram", "sd_card", "sd_card_mb",
     "out_path", "paste_mode", "png_snapshot", "requires", "stack_excursion",
     "use_state", "watch_addrs", "watch_min",
     "warm_reset_frame", "warm_settle_frames", "poison", "host_proc",
@@ -2073,7 +2073,8 @@ def run_mame(*, manifest, mode, debug=False, headless=True, scratch=None):
     # sd_card: an SD card in the A2FPGA card's slot, holding a PC partition
     # table and this test's own boot volume as its first, active partition.
     # The machine starts from it, mmc(4).  In place of true, the path of another
-    # volume: that is /dev/mmc0b.
+    # volume: that is /dev/mmc0b.  sd_card_mb: the card is this large, and
+    # what is behind the partitions is nobody's.
     if manifest.get("sd_card"):
         vol = test_disk.read_bytes()
         mbr = bytearray(512)
@@ -2087,6 +2088,8 @@ def run_mame(*, manifest, mode, debug=False, headless=True, scratch=None):
         mbr[510:] = b"\x55\xaa"
         sd = scratch / "sdcard.img"
         sd.write_bytes(bytes(mbr).ljust(2048 * 512, b"\0") + vol + more)
+        if manifest.get("sd_card_mb"):
+            os.truncate(sd, manifest["sd_card_mb"] << 20)
         env["A2FPGA_SD"] = str(sd)
     with open(stdout, "w") as so, open(stderr, "w") as se:
         proc = subprocess.Popen(args, stdout=so, stderr=se, env=env)

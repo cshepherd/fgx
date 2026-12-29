@@ -5,10 +5,11 @@
 
     tools/reimage.py [-t] disk/fgxroot.fs [port]
     tools/reimage.py --manifest disk/fgxroot.fs
+    tools/reimage.py --pack disk/fgxroot.fs
 
 Serves the image over HTTP until it is interrupted, and prints the commands to
 type on the FGX machine.  --manifest prints the image's manifest, which
-make_ufsboot.sh puts on the volume as /etc/manifest.
+make_ufsboot.sh puts on the volume as /etc/manifest.  --pack prints what a GET gets.
 
 GET is the whole volume, less the blocks that hold nothing.  Every number is a
 32-bit little-endian one counting 1 KB blocks:
@@ -314,6 +315,9 @@ def main():
     if len(sys.argv) == 3 and sys.argv[1] == "--manifest":
         sys.stdout.write(manifest(sys.argv[2]))
         return
+    if len(sys.argv) == 3 and sys.argv[1] == "--pack":
+        sys.stdout.buffer.write(pack(sys.argv[2])[0])
+        return
     skip = TESTS
     if sys.argv[1:2] == ["-t"]:
         skip = ()
@@ -354,7 +358,8 @@ def main():
         me = "this-machine"
     print(f"on FGX, as root:\n"
           f"  reimage -u {me} {port}    the files that changed\n"
-          f"  reimage {me} {port}       the whole disk, {used} KB", flush=True)
+          f"  reimage -b {me} {port}    all of it, {used} KB, beside a system on an SD card\n"
+          f"  reimage {me} {port}       all of it, over the SmartPort disk", flush=True)
     http.server.ThreadingHTTPServer(("", port), Serve).serve_forever()
 
 
